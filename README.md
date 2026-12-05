@@ -199,7 +199,7 @@ OK
 | Area | Examples |
 |---|---|
 | Valid input | Registering, logging in, editing the profile, adding menu items, placing an order and taking it from Pending to Completed |
-| Invalid input | Wrong quantities, empty orders, prices of zero, duplicate names, bad photos, bad report dates and filters |
+| Invalid input | Wrong quantities, empty orders, prices of zero, duplicate names, bad contact numbers, bad report dates and filters |
 | Login required | Every page and action redirects to the login page when not logged in |
 | Blocked access | Students can't open, edit or cancel another student's order, and can't use staff pages; staff can't use student pages |
 | Invalid IDs | Missing or non-numeric IDs show the 404 page |
