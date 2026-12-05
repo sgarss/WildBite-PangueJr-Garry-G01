@@ -2,6 +2,7 @@ import os
 from unittest import mock
 
 from django.conf import settings
+from django.db import DatabaseError
 from django.test import Client, RequestFactory, TestCase
 from django.urls import reverse
 from django.views.defaults import server_error
@@ -64,3 +65,21 @@ class ProductionSettingsTests(TestCase):
         with mock.patch.dict(os.environ, {"TEST_LIST": " a.com, ,b.com "}):
             self.assertEqual(env_list("TEST_LIST"), ["a.com", "b.com"])
         self.assertEqual(env_list("MISSING_TEST_LIST", "x,y"), ["x", "y"])
+
+
+class HealthPageTests(TestCase):
+    def test_health_works_without_login(self):
+        response = self.client.get(reverse("health"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"ok")
+        self.assertIn("no-cache", response["Cache-Control"])
+
+    def test_health_shows_503_when_database_fails(self):
+        with mock.patch("wildbite.views.Category.objects.exists", side_effect=DatabaseError("secret details")):
+            response = self.client.get(reverse("health"))
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.content, b"database unavailable")
+
+    def test_health_only_allows_get_and_head(self):
+        self.assertEqual(self.client.head(reverse("health")).status_code, 200)
+        self.assertEqual(self.client.post(reverse("health")).status_code, 405)
