@@ -1,4 +1,5 @@
 import os
+import warnings
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -12,8 +13,23 @@ SECRET_KEY = os.environ["SECRET_KEY"]
 
 DEBUG = os.getenv("DEBUG", "False") == "True"
 
-# Comma-separated host names, e.g. 127.0.0.1,localhost
-ALLOWED_HOSTS = [host.strip() for host in os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if host.strip()]
+
+def env_list(name, default=""):
+    # Reads a comma-separated value from the environment
+    return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
+
+
+# e.g. 127.0.0.1,localhost
+ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "127.0.0.1,localhost")
+# e.g. https://wildbite.vercel.app
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
+
+# Vercel gives its domain names without https://
+for vercel_var in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+    vercel_host = os.getenv(vercel_var)
+    if vercel_host and vercel_host not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(vercel_host)
+        CSRF_TRUSTED_ORIGINS.append(f"https://{vercel_host}")
 
 
 INSTALLED_APPS = [
@@ -30,6 +46,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Serves CSS/JS when DEBUG is False
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -69,9 +87,14 @@ DATABASES = {
         "PORT": os.getenv("DB_PORT", "5432"),
         "OPTIONS": {
             "sslmode": "require",
+            # Supabase's transaction pooler can't use prepared statements
+            "prepare_threshold": None,
         },
-        "CONN_MAX_AGE": 60,
+        # Use 0 on Vercel so connections are not kept open
+        "CONN_MAX_AGE": int(os.getenv("CONN_MAX_AGE", "60")),
         "CONN_HEALTH_CHECKS": True,
+        # Needed for the transaction pooler
+        "DISABLE_SERVER_SIDE_CURSORS": True,
     }
 }
 
@@ -101,6 +124,35 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
+# collectstatic copies files here
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
+# WhiteNoise can also serve files that were not collected yet
+WHITENOISE_USE_FINDERS = True
+warnings.filterwarnings("ignore", message="No directory at")
+
+# HTTPS settings for the live site (keep off locally)
+if os.getenv("SECURE_SSL", "False") == "True":
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 3600
+
+# Show server errors in the host's logs
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {"class": "logging.StreamHandler"},
+    },
+    "loggers": {
+        "django.request": {"handlers": ["console"], "level": "ERROR"},
+    },
+}
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
