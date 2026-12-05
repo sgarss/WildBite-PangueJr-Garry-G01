@@ -97,7 +97,6 @@ class CoreFeatureSecurityTests(TestCase):
             reverse("accounts:dashboard"),
             reverse("accounts:profile"),
             reverse("accounts:profile_edit"),
-            reverse("accounts:profile_photo"),
             reverse("accounts:password_change"),
             reverse("menu:list"),
             reverse("menu:item_add"),

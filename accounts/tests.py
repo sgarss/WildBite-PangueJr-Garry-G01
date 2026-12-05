@@ -1,14 +1,7 @@
-import io
-from unittest import mock
-
 from django.contrib.auth import get_user_model
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
-from PIL import Image
-
-from .models import ProfilePhoto
 
 User = get_user_model()
 
@@ -24,13 +17,6 @@ def make_staff(email="staff@cit.edu", first_name="Canteen", last_name="Staff"):
     return User.objects.create_user(
         email=email, password=PASSWORD, first_name=first_name, last_name=last_name, role=User.Role.STAFF
     )
-
-
-# Small real image for upload tests
-def make_image(name="photo.png", fmt="PNG", color="red"):
-    buffer = io.BytesIO()
-    Image.new("RGB", (20, 20), color).save(buffer, fmt)
-    return SimpleUploadedFile(name, buffer.getvalue(), content_type=f"image/{fmt.lower()}")
 
 
 class UserModelTests(TestCase):
@@ -310,14 +296,6 @@ class ProfileTests(TestCase):
         data.update(overrides)
         return self.client.post(reverse("accounts:profile_edit"), data, follow=follow)
 
-    def get_photo_bytes(self):
-        response = self.client.get(reverse("accounts:profile_photo"))
-        content = response.content if response.status_code == 200 else b""
-        return response.status_code, content
-
-    def has_photo(self, user):
-        return ProfilePhoto.objects.filter(user=user).exists()
-
     def test_profile_shows_own_details(self):
         response = self.client.get(reverse("accounts:profile"))
         self.assertContains(response, "Alice")
@@ -382,78 +360,11 @@ class ProfileTests(TestCase):
         self.alice.refresh_from_db()
         self.assertEqual(self.alice.contact_number, "")
 
-    def test_upload_photo(self):
-        upload = make_image()
-        response = self.edit(follow=True, profile_photo=upload)
-        self.assertContains(response, "Profile updated successfully.")
-        self.alice.refresh_from_db()
-        self.assertIsNotNone(self.alice.photo_uploaded_at)
-
-        # Saved in the database, not in a local folder
-        photo = ProfilePhoto.objects.get(user=self.alice)
-        self.assertEqual(photo.content_type, "image/png")
-        upload.seek(0)
-        self.assertEqual(bytes(photo.image), upload.read())
-
-        status, content = self.get_photo_bytes()
-        self.assertEqual(status, 200)
-        self.assertTrue(content.startswith(b"\x89PNG"))
-
-    def test_photo_type_comes_from_image_not_file_name(self):
-        self.edit(profile_photo=make_image(name="photo.png", fmt="JPEG"))
-        self.assertEqual(ProfilePhoto.objects.get(user=self.alice).content_type, "image/jpeg")
-        response = self.client.get(reverse("accounts:profile_photo"))
-        self.assertEqual(response["Content-Type"], "image/jpeg")
-        self.assertEqual(response["Cache-Control"], "private")
-
-    def test_change_photo_replaces_old_one(self):
-        self.edit(profile_photo=make_image(color="red"))
-        self.edit(profile_photo=make_image(name="new.jpg", fmt="JPEG", color="blue"))
-        photo = ProfilePhoto.objects.get(user=self.alice)
-        self.assertEqual(photo.content_type, "image/jpeg")
-        self.assertEqual(ProfilePhoto.objects.filter(user=self.alice).count(), 1)
-        self.assertTrue(self.get_photo_bytes()[1].startswith(b"\xff\xd8"))
-
-    def test_empty_upload_keeps_current_photo(self):
-        self.edit(profile_photo=make_image())
-        self.alice.refresh_from_db()
-        uploaded_at = self.alice.photo_uploaded_at
-        _, before = self.get_photo_bytes()
-
-        self.edit(first_name="Alicia")
-        self.alice.refresh_from_db()
-        self.assertEqual(self.alice.photo_uploaded_at, uploaded_at)
-        self.assertEqual(self.get_photo_bytes()[1], before)
-
-    def test_remove_photo(self):
-        self.edit(profile_photo=make_image())
-        self.edit(remove_photo="on")
-        self.alice.refresh_from_db()
-        self.assertIsNone(self.alice.photo_uploaded_at)
-        self.assertFalse(self.has_photo(self.alice))
-        self.assertEqual(self.get_photo_bytes()[0], 404)
-
-    def test_photo_deleted_with_user(self):
-        self.edit(profile_photo=make_image())
-        self.alice.delete()
-        self.assertFalse(ProfilePhoto.objects.exists())
-
-    def test_non_image_upload_rejected(self):
-        fake = SimpleUploadedFile("photo.png", b"this is not an image", content_type="image/png")
-        response = self.edit(profile_photo=fake)
-        self.assertIn("profile_photo", response.context["form"].errors)
-        self.assertFalse(self.has_photo(self.alice))
-
-    def test_disallowed_image_type_rejected(self):
-        response = self.edit(profile_photo=make_image(name="photo.bmp", fmt="BMP"))
-        self.assertContains(response, "Only JPG, PNG, GIF or WEBP photos are allowed.")
-        self.assertFalse(self.has_photo(self.alice))
-
-    def test_too_large_photo_rejected(self):
-        with mock.patch("accounts.forms.MAX_PHOTO_SIZE", 10):
-            response = self.edit(profile_photo=make_image())
-        self.assertContains(response, "Photo must be 2 MB or smaller.")
-        self.assertFalse(self.has_photo(self.alice))
+    def test_profile_photo_page_is_gone(self):
+        self.assertEqual(self.client.get("/accounts/profile/photo/").status_code, 404)
+        response = self.client.get(reverse("accounts:profile_edit"))
+        self.assertNotContains(response, 'type="file"')
+        self.assertNotContains(response, "multipart/form-data")
 
     def test_cannot_open_another_profile_by_url(self):
         for url in [
@@ -468,45 +379,27 @@ class ProfileTests(TestCase):
         self.assertContains(response, "alice@cit.edu")
         self.assertNotContains(response, "bob@cit.edu")
 
-    def test_photo_view_only_returns_own_photo(self):
-        self.client.force_login(self.bob)
-        self.edit(profile_photo=make_image(color="blue"), first_name="Bob", last_name="Santos", email="bob@cit.edu")
-        _, bob_bytes = self.get_photo_bytes()
-
-        self.client.force_login(self.alice)
-        self.assertEqual(self.get_photo_bytes()[0], 404)
-        self.edit(profile_photo=make_image(color="red"))
-        status, alice_bytes = self.get_photo_bytes()
-        self.assertEqual(status, 200)
-        self.assertNotEqual(alice_bytes, bob_bytes)
-
-    def test_navbar_shows_profile_picture_or_initials(self):
+    def test_navbar_shows_initials(self):
         response = self.client.get(reverse("accounts:student_dashboard"))
         self.assertContains(response, 'class="avatar avatar-nav">AR</span>', html=False)
-        self.assertNotContains(response, ">Profile</a>")
-
-        self.edit(profile_photo=make_image())
-        response = self.client.get(reverse("accounts:student_dashboard"))
-        self.assertContains(response, f'src="{reverse("accounts:profile_photo")}?v=')
         self.assertContains(response, 'aria-label="My profile"')
+        self.assertNotContains(response, ">Profile</a>")
+        self.assertNotContains(response, "<img")
 
-    def test_anonymous_cannot_view_profile_or_photo(self):
+    def test_anonymous_cannot_view_profile(self):
         self.client.logout()
-        for name in ["accounts:profile", "accounts:profile_edit", "accounts:profile_photo"]:
+        for name in ["accounts:profile", "accounts:profile_edit"]:
             with self.subTest(url=name):
                 response = self.client.get(reverse(name))
                 self.assertEqual(response.status_code, 302)
                 self.assertTrue(response["Location"].startswith(reverse("accounts:login")))
 
     def test_cannot_edit_another_user_with_request_params(self):
-        self.edit(first_name="Changed", user_id=self.bob.pk, pk=self.bob.pk, user=self.bob.pk,
-                  profile_photo=make_image())
+        self.edit(first_name="Changed", user_id=self.bob.pk, pk=self.bob.pk, user=self.bob.pk)
         self.bob.refresh_from_db()
         self.alice.refresh_from_db()
         self.assertEqual(self.bob.first_name, "Bob")
         self.assertEqual(self.bob.email, "bob@cit.edu")
-        self.assertFalse(self.has_photo(self.bob))
-        self.assertTrue(self.has_photo(self.alice))
         # Only the logged-in user changed
         self.assertEqual(self.alice.first_name, "Changed")
 
@@ -518,15 +411,13 @@ class ProfileTests(TestCase):
         self.assertFalse(self.alice.is_superuser)
 
     def test_changes_saved_after_logout_and_login(self):
-        self.edit(first_name="Alicia", last_name="Cruz", email="alicia@cit.edu",
-                  contact_number="09171234567", profile_photo=make_image())
+        self.edit(first_name="Alicia", last_name="Cruz", email="alicia@cit.edu", contact_number="09171234567")
         self.client.post(reverse("accounts:logout"))
         self.client.post(reverse("accounts:login"), {"username": "alicia@cit.edu", "password": PASSWORD})
 
         response = self.client.get(reverse("accounts:profile"))
         for text in ["Alicia", "Cruz", "alicia@cit.edu", "09171234567"]:
             self.assertContains(response, text)
-        self.assertEqual(self.get_photo_bytes()[0], 200)
 
     def test_password_change_keeps_user_logged_in(self):
         new_password = "Canteen#Pass2027"

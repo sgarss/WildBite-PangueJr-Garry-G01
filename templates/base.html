@@ -31,13 +31,9 @@
             <a href="{% url 'orders:my_orders' %}">My Orders</a>
           {% endif %}
 
-          {# Profile photo, or initials when there is no photo #}
+          {# User's initials link to the profile #}
           <a href="{% url 'accounts:profile' %}" class="nav-avatar" title="My profile" aria-label="My profile">
-            {% if user.photo_uploaded_at %}
-              <img class="avatar avatar-nav" src="{% url 'accounts:profile_photo' %}?v={{ user.photo_uploaded_at|date:'U' }}" alt="">
-            {% else %}
-              <span class="avatar avatar-nav">{{ user.first_name|slice:":1"|upper }}{{ user.last_name|slice:":1"|upper }}</span>
-            {% endif %}
+            <span class="avatar avatar-nav">{{ user.first_name|slice:":1"|upper }}{{ user.last_name|slice:":1"|upper }}</span>
           </a>
 
           {# Logout must be POST #}
