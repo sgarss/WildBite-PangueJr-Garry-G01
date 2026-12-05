@@ -7,13 +7,12 @@ from django.contrib.auth.views import (
     PasswordChangeView,
 )
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.urls import reverse_lazy
 
 from .decorators import role_required
 from .forms import EmailLoginForm, ProfileForm, RegistrationForm
-from .models import ProfilePhoto, User
+from .models import User
 
 
 def register(request):
@@ -82,7 +81,7 @@ def profile(request):
 @login_required
 def profile_edit(request):
     if request.method == 'POST':
-        form = ProfileForm(request.POST, request.FILES, instance=request.user)
+        form = ProfileForm(request.POST, instance=request.user)
         if form.is_valid():
             # Save profile changes
             form.save()
@@ -93,15 +92,6 @@ def profile_edit(request):
         form = ProfileForm(instance=request.user)
 
     return render(request, 'accounts/profile_edit.html', {'form': form})
-
-
-# Serve only the logged-in user's own photo (no user ID in the URL)
-@login_required
-def profile_photo(request):
-    photo = get_object_or_404(ProfilePhoto, user=request.user)
-    response = HttpResponse(bytes(photo.image), content_type=photo.content_type)
-    response['Cache-Control'] = 'private'
-    return response
 
 
 # Change password, stays logged in
